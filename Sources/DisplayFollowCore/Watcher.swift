@@ -49,6 +49,10 @@ public final class Watcher {
         var changeFailures = 0
         /// While the monitor is silent over DDC: when to read it next.
         var nextSilentRead = Date.distantPast
+        var power = MonitorPower()
+        var nextPowerRead = Date.distantPast
+        /// The display was turned off because the monitor was switched off, not because it shows another input.
+        var switchedOff = false
         var isAway: Bool { away != nil }
     }
     var ports: [String: PortState] = [:]
@@ -279,6 +283,8 @@ public final class Watcher {
     /// A monitor that hasn't answered over DDC for this long is only read every `silentReadInterval`.
     let silentAfter: TimeInterval = 10
     let silentReadInterval: TimeInterval = 5
+    /// How often to read a monitor's power mode, unless a change is waiting to be confirmed.
+    let powerReadInterval: TimeInterval = 3
     let freshCheckInterval: TimeInterval = 3
     /// After a minute of pause, fresh checks slow down to this.
     let slowFreshCheckInterval: TimeInterval = 10
@@ -332,6 +338,8 @@ public final class Watcher {
             }
             // Turn it on and forget it only once that works: a display left off and forgotten stays off.
             // (Once on, `away` is cleared and the next tick forgets it above.)
+            // A monitor drops out for a moment as it is switched on.
+            state.power = MonitorPower()
             restoreDisplay(&state, port: port, reason: "disconnected while off")
             seen[port] = state
         }
@@ -374,7 +382,12 @@ public final class Watcher {
         // A monitor silent for a while (powered off, in standby) is read less often: each read that gets no
         // reply blocks for a moment and sends I2C traffic to a monitor that may be trying to sleep.
         let silent = now.timeIntervalSince(state.lastReply) > silentAfter
-        let input = !silent || now >= state.nextSilentRead ? system.readInput(port: port) : nil
+        let readable = !silent || now >= state.nextSilentRead
+        let input = readable ? system.readInput(port: port) : nil
+        if readable, now >= state.nextPowerRead {
+            state.power.read(system.readPower(port: port), required: config.confirmReads)
+            state.nextPowerRead = state.power.lastRead == state.power.mode ? now.addingTimeInterval(powerReadInterval) : now
+        }
         if input != nil { state.lastReply = now }
         if silent, input == nil, now >= state.nextSilentRead { state.nextSilentRead = now.addingTimeInterval(silentReadInterval) }
 
@@ -399,12 +412,15 @@ public final class Watcher {
                 state.away = .off
             }
             let reason: String?
-            if let input, input == monitor.macInput { reason = "back on input \(input)" }
+            if !allowsNoDisplays, nothingOnScreen() { reason = "no other display is on" }
+            // However long it is silent: a monitor that is off may not answer.
+            else if state.power.mode == MonitorPower.off { reason = nil }
+            else if state.switchedOff, input != nil { reason = "switched back on" }
+            else if let input, input == monitor.macInput { reason = "back on input \(input)" }
             else if state.restoreAfterWake { reason = "turning back on after wake" }
             else if Policy.ddcLost(lastReply: state.lastReply, now: now, timeout: config.ddcLossTimeout) {
                 reason = "silent over DDC for \(Int(config.ddcLossTimeout))s"
-            } else if !allowsNoDisplays, nothingOnScreen() { reason = "no other display is on" }
-            else { reason = nil }
+            } else { reason = nil }
             if let reason {
                 restoreDisplay(&state, port: port, reason: reason)
             } else {
@@ -414,7 +430,7 @@ public final class Watcher {
             return
         }
 
-        if state.away == .mirrored || state.away == .hooksOnly,
+        if state.away == .mirrored || state.away == .hooksOnly, state.power.mode != MonitorPower.off,
            Policy.ddcLost(lastReply: state.lastReply, now: now, timeout: config.ddcLossTimeout) {
             log("\(name) silent over DDC for \(Int(config.ddcLossTimeout))s -> restoring it")
             if state.away == .mirrored, let id = state.displayID { unmirror(&state, port: port, id: id) } else { state.away = nil }
@@ -425,18 +441,22 @@ public final class Watcher {
         var decision = Policy.decide(input: input, macInput: monitor.macInput, isAway: state.isAway,
                                      activeDisplays: active, needsOtherDisplay: monitor.action != .none,
                                      allowNoDisplays: allowsNoDisplays && monitor.action == .disable)
-        if case .away(let other) = decision, Policy.settling(until: state.settleUntil, now: now) {
+        if case .away(let other?) = decision, Policy.settling(until: state.settleUntil, now: now) {
             if !state.settleLogged {
                 state.settleLogged = true
                 log("\(name) reports input \(other) while settling after being turned on or a wake; ignoring")
             }
             decision = .none
         }
+        if state.power.mode == MonitorPower.off {
+            // Whatever its input. The last display stays on, as its windows would have nowhere to go.
+            decision = !state.isAway && active > 1 && monitor.action != .none ? .away(input: nil) : .none
+        }
         switch state.confirmer.confirm(decision, required: config.confirmReads) {
         case .none:
             break
         case .away(let input):
-            let label = "\(name) on input \(input)"
+            let label = input.map { "\(name) on input \($0)" } ?? "\(name) is switched off"
             switch monitor.action {
             case .disable:
                 guard let id = snap.displayID else { return }
@@ -445,6 +465,7 @@ public final class Watcher {
                 if last, !dryRun { noneLeftAt = now }
                 // Recorded first, so a crash or a change reported as failed can't leave it off unrecorded.
                 state.away = .off
+                state.switchedOff = input == nil
                 ports[port] = state
                 saveState()
                 active -= 1
@@ -463,7 +484,7 @@ public final class Watcher {
                 log(label)
                 state.away = .hooksOnly
             }
-            if !state.hooksAway {
+            if let input, !state.hooksAway {
                 hook(monitor.onAway, event: "away", monitor: monitor.name, port: port, input: input)
                 state.hooksAway = true
             }

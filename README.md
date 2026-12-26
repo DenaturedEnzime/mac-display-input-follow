@@ -74,7 +74,7 @@ To cut a release, set the version in `Sources/DisplayFollowCore/Version.swift`, 
 - `interval`: seconds between DDC reads.
 - `confirmReads`: how many reads in a row must agree before acting, so one bad reading can't turn a monitor off. With the defaults, a switch takes effect in about 2 seconds.
 - `wakeGrace`: seconds to wait after the Mac or its displays wake before acting. Polling pauses while the Mac or its displays sleep, so DDC traffic can't keep a monitor awake. Dark wakes (the short maintenance wakes macOS does with the screens off) count as asleep. Displays turned off are turned back on once `wakeGrace` is over, and turned off again if the monitor still shows another input once the 15-second settle window after turning on has passed (see Caveats).
-- `ddcLossTimeout`: seconds without a DDC reply after which a monitor that was turned off is turned back on (for example, when it was powered off). `0` disables this.
+- `ddcLossTimeout`: seconds without a DDC reply after which a monitor that was turned off is turned back on (for example, when it lost power). `0` disables this.
 - `allowNoDisplays` (default `false`): also turn off the last display that is on, leaving the Mac with no display at all while every monitor shows another computer. Meant for a laptop whose built-in display is kept off while monitors are connected (for example by BetterDisplay's "Disconnect built-in display when an external display is connected"), where otherwise one monitor stays on showing the other computer. It applies to `disable` monitors, and only while the lid is open: with the lid closed the last display stays on, because macOS may put a closed laptop with no display on to sleep. Read [With no display on](#with-no-display-on) before turning it on.
 - `macInput`: the input value the monitor reports while showing this Mac. Run `setup` again if you move the Mac to another port; it keeps the monitor's `action` and hooks.
 - `action`: what to do while the monitor shows another input.
@@ -91,15 +91,19 @@ A display turned off in software isn't listed by macOS any more, so `display-fol
 
 Every second the watcher compares what it sees with what should be. A display that is off is turned back on when:
 
-- its monitor shows the Mac's input;
+- its monitor shows the Mac's input and isn't switched off;
 - the Mac or its displays wake (once `wakeGrace` is over), in case the other source went away during sleep: a display turned off sends no signal, so a monitor left on an empty input would never find its way back;
-- the monitor stops answering over DDC for `ddcLossTimeout` seconds;
+- the monitor stops answering over DDC for `ddcLossTimeout` seconds, unless it was switched off;
 - nothing else is on screen (for example, the lid is closed), unless `allowNoDisplays` applies;
 - its monitor is removed from the config, or disappears (unplugged, or its link dropping out in standby).
 
 This doesn't depend on how the display got there: a display found off on a port the watcher knows is followed the same way, even after a crash or when macOS reported a change as failed that happened anyway. If macOS refuses to turn a display on, the watcher retries, quickly at first and then once a minute, until it works; it never gives up.
 
 When the watcher stops (`make stop`, `make uninstall`, logout, Ctrl-C) or you run `display-follow restore`, it turns back on every display it turned off. Displays that can't be turned on stay in the state file for the next run.
+
+### Monitors switched off
+
+A monitor switched off with its own button can stay connected and keep reporting the Mac's input. So the watcher also reads the power mode (VCP `0xD6`), and while a monitor is off, does what its `action` says. No hooks run for this, and the last display stays on. A monitor that doesn't report its power mode counts as on.
 
 ### With no display on
 

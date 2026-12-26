@@ -5,6 +5,8 @@ import IOKit
 public enum DDC {
     /// VCP code for the active input source.
     public static let inputSource: UInt8 = 0x60
+    /// VCP code for the power mode (see `MonitorPower`).
+    public static let powerMode: UInt8 = 0xD6
 
     /// Reads a VCP feature's current value through an IOAVService (see `ExternalPort`).
     static func read(_ code: UInt8, service av: CFTypeRef, attempts: Int = 5) -> Int? {

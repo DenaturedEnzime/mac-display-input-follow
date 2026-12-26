@@ -19,6 +19,8 @@ public protocol System: AnyObject {
     func externalPorts() -> [PortSnapshot]
     /// The monitor's input over DDC, or nil if it did not answer.
     func readInput(port: String) -> Int?
+    /// The monitor's power mode over DDC, or nil if it did not answer.
+    func readPower(port: String) -> Int?
     func activeDisplayCount() -> Int
     /// This process's view of whether anything is on screen. Can go stale; see `freshDisplayState`.
     func displayState() -> Displays.State
@@ -67,6 +69,7 @@ public final class RealSystem: System {
     func invalidatePorts() { discoveredAt = .distantPast }
 
     public func readInput(port: String) -> Int? { discovered[port]?.readInput(attempts: 2) }
+    public func readPower(port: String) -> Int? { discovered[port]?.readPower(attempts: 2) }
     public func activeDisplayCount() -> Int { Displays.activeCount() }
     public func displayState() -> Displays.State { Displays.state() }
 

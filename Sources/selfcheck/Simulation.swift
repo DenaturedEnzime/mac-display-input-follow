@@ -9,6 +9,11 @@ final class FakeSystem: System {
         var connected = true
         var online = true
         var input: Int? = 17
+        var power: Int? = 1
+        /// What the next power reads return, before `power`; nil is a failed read.
+        var powerReads: [Int?] = []
+        /// Answers nothing over DDC.
+        var silent = false
         var mirroredOnto: CGDirectDisplayID?
     }
 
@@ -52,7 +57,12 @@ final class FakeSystem: System {
     var reads = 0
     func readInput(port: String) -> Int? {
         reads += 1
-        return monitors[port].flatMap { $0.connected ? $0.input : nil }
+        return monitors[port].flatMap { $0.connected && !$0.silent ? $0.input : nil }
+    }
+    func readPower(port: String) -> Int? {
+        guard let monitor = monitors[port], monitor.connected, !monitor.silent else { return nil }
+        guard !monitor.powerReads.isEmpty else { return monitor.power }
+        return monitors[port]!.powerReads.removeFirst()
     }
     /// Displays of the Mac that are on, not counting the stand-in.
     var realActive: Int { (builtinActive ? 1 : 0) + monitors.values.filter { $0.connected && $0.online }.count }
@@ -429,6 +439,7 @@ func simulationChecks() {
         check(left.off == ["dispext1": 3], "restore keeps what could not be turned on")
     }
     noDisplaysChecks()
+    powerChecks()
 }
 
 /// `allowNoDisplays` on the desk from `desk()`.

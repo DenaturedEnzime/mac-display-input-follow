@@ -54,6 +54,7 @@ case "status":
             ?? "display off or unavailable"
         let configured = port.identity.flatMap(config.monitor)
         let input = port.readInput()
+        let power = port.readPower() == MonitorPower.off ? "switched off, " : ""
         let showing: String
         switch (input, configured) {
         case (nil, _): showing = "no DDC reply"
@@ -61,7 +62,7 @@ case "status":
         case (let input?, nil): showing = "on input \(input)"
         }
         let mac = configured.map { "mac input \($0.macInput), action \($0.action.rawValue)" } ?? "not configured (run setup)"
-        print("\(name) [\(port.port)]: \(mac); \(state); \(showing)")
+        print("\(name) [\(port.port)]: \(mac); \(state); \(power)\(showing)")
     }
     if config.allowNoDisplays {
         print("allowNoDisplays: on; " + (Power.lidClosed().map { $0 ? "lid closed, so the last display stays on" : "lid open" } ?? "no lid"))

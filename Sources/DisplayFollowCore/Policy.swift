@@ -3,7 +3,7 @@ import Foundation
 /// What the watcher should do after one reading. Pure, so it can be checked offline.
 public enum Decision: Equatable {
     case none
-    case away(input: Int)   // monitor shows another input: move windows off it
+    case away(input: Int?)  // monitor shows another input, or is switched off (nil): move windows off it
     case back(input: Int)   // monitor shows the Mac again: bring it back
 }
 
@@ -56,6 +56,28 @@ extension Policy {
     public static func settling(turnedOnAt: Date?, now: Date, window: TimeInterval = settleAfterTurningOn) -> Bool {
         guard let turnedOnAt else { return false }
         return now.timeIntervalSince(turnedOnAt) < window
+    }
+}
+
+/// A monitor's power mode (VCP 0xD6). One switched off with its own button can stay connected and keep reporting the
+/// Mac's input, so nothing else tells.
+///
+/// Failed reads, common while a monitor is off, and other values say nothing: one that is on can report 4 for a moment.
+public struct MonitorPower: Equatable {
+    public static let on = 1
+    public static let off = 5
+
+    /// nil until known, and for a monitor that doesn't report it.
+    public private(set) var mode: Int?
+    var lastRead: Int?
+    var count = 0
+
+    /// Changes `mode` once `required` reads agree.
+    public mutating func read(_ value: Int?, required: Int) {
+        guard value == Self.on || value == Self.off else { return }
+        count = value == lastRead ? count + 1 : 1
+        lastRead = value
+        if count >= required { mode = value }
     }
 }
 

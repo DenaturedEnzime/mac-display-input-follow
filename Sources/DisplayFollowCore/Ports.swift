@@ -18,6 +18,8 @@ public struct ExternalPort {
     public func readInput(attempts: Int = 5) -> Int? {
         DDC.read(DDC.inputSource, service: avService, attempts: attempts).map(DDCPacket.inputValue)
     }
+
+    public func readPower(attempts: Int = 5) -> Int? { DDC.read(DDC.powerMode, service: avService, attempts: attempts) }
 }
 
 public struct MonitorIdentity: Equatable {
