@@ -62,12 +62,15 @@ public struct Config: Codable, Equatable {
     /// Turn off the last display that is on too (`disable` monitors only, lid open), leaving the Mac with no display
     /// at all, e.g. when the built-in display is kept off (BetterDisplay) and every monitor shows another computer.
     public var allowNoDisplays: Bool = false
+    /// Turn the built-in display off while any of `monitors` is in use, and on otherwise.
+    public var manageBuiltin: Bool = false
     public var monitors: [MonitorConfig] = []
 
     public init(interval: Double = 1, confirmReads: Int = 2, wakeGrace: Double = 5, ddcLossTimeout: Double = 30,
-                allowNoDisplays: Bool = false, monitors: [MonitorConfig] = []) {
+                allowNoDisplays: Bool = false, manageBuiltin: Bool = false, monitors: [MonitorConfig] = []) {
         self.interval = interval; self.confirmReads = confirmReads; self.wakeGrace = wakeGrace
-        self.ddcLossTimeout = ddcLossTimeout; self.allowNoDisplays = allowNoDisplays; self.monitors = monitors
+        self.ddcLossTimeout = ddcLossTimeout; self.allowNoDisplays = allowNoDisplays
+        self.manageBuiltin = manageBuiltin; self.monitors = monitors
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,6 +80,7 @@ public struct Config: Codable, Equatable {
         wakeGrace = try c.decodeIfPresent(Double.self, forKey: .wakeGrace) ?? 5
         ddcLossTimeout = try c.decodeIfPresent(Double.self, forKey: .ddcLossTimeout) ?? 30
         allowNoDisplays = try c.decodeIfPresent(Bool.self, forKey: .allowNoDisplays) ?? false
+        manageBuiltin = try c.decodeIfPresent(Bool.self, forKey: .manageBuiltin) ?? false
         monitors = try c.decodeIfPresent([MonitorConfig].self, forKey: .monitors) ?? []
     }
 

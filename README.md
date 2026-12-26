@@ -58,6 +58,7 @@ To cut a release, set the version in `Sources/DisplayFollowCore/Version.swift`, 
   "confirmReads" : 2,
   "ddcLossTimeout" : 30,
   "interval" : 1,
+  "manageBuiltin" : false,
   "monitors" : [
     {
       "name" : "MSI MAG322UPF", "vendor" : 13929, "model" : 19911, "serial" : 16843009,
@@ -76,6 +77,7 @@ To cut a release, set the version in `Sources/DisplayFollowCore/Version.swift`, 
 - `wakeGrace`: seconds to wait after the Mac or its displays wake before acting. Polling pauses while the Mac or its displays sleep, so DDC traffic can't keep a monitor awake. Dark wakes (the short maintenance wakes macOS does with the screens off) count as asleep. Displays turned off are turned back on once `wakeGrace` is over, and turned off again if the monitor still shows another input once the 15-second settle window after turning on has passed (see Caveats).
 - `ddcLossTimeout`: seconds without a DDC reply after which a monitor that was turned off is turned back on (for example, when it lost power). `0` disables this.
 - `allowNoDisplays` (default `false`): also turn off the last display that is on, leaving the Mac with no display at all while every monitor shows another computer. Meant for a laptop whose built-in display is kept off while monitors are connected (for example by BetterDisplay's "Disconnect built-in display when an external display is connected"), where otherwise one monitor stays on showing the other computer. It applies to `disable` monitors, and only while the lid is open: with the lid closed the last display stays on, because macOS may put a closed laptop with no display on to sleep. Read [With no display on](#with-no-display-on) before turning it on.
+- `manageBuiltin` (default `false`): also turn the built-in display off and on, see [The built-in display](#the-built-in-display).
 - `macInput`: the input value the monitor reports while showing this Mac. Run `setup` again if you move the Mac to another port; it keeps the monitor's `action` and hooks.
 - `action`: what to do while the monitor shows another input.
   - `disable` (default): turn the display off in software; windows move to the remaining displays.
@@ -103,13 +105,25 @@ When the watcher stops (`make stop`, `make uninstall`, logout, Ctrl-C) or you ru
 
 ### Monitors switched off
 
-A monitor switched off with its own button can stay connected and keep reporting the Mac's input. So the watcher also reads the power mode (VCP `0xD6`), and while a monitor is off, does what its `action` says. No hooks run for this, and the last display stays on. A monitor that doesn't report its power mode counts as on.
+A monitor switched off with its own button can stay connected and keep reporting the Mac's input. So the watcher also reads the power mode (VCP `0xD6`), and while a monitor is off, does what its `action` says. No hooks run for this, and the last display stays on, unless both `allowNoDisplays` and `manageBuiltin` are on. A monitor that doesn't report its power mode counts as on here, so its display is left alone.
+
+### The built-in display
+
+With `manageBuiltin`, the built-in display is off while a monitor in the config is plugged in and switched on, whichever computer it shows, and on otherwise. Other external displays don't count, and nothing changes while the lid is closed or the displays sleep.
+
+It comes on about 10 seconds after the last monitor is unplugged or switched off, or up to about a minute if its readings stop or keep changing, so a monitor dropping out for a moment doesn't matter. It goes off once a monitor has been in use for 30 seconds without a break.
+
+A monitor doesn't count if its power mode hasn't read as on or off for `ddcLossTimeout` seconds (30 if that is `0`), or if macOS can't turn its display on. So with a monitor that never reports its power mode, the built-in display stays on.
+
+If you turn it on yourself, it stays on until a monitor in the config is plugged in or switched on (after at least 8 seconds), or the watcher restarts. In the first 20 seconds after a wake it is turned off again, as macOS turns displays on by itself then. If you turn it off while no monitor counts, it is turned on again.
+
+Turn off anything else that does this, such as BetterDisplay's "Disconnect built-in display when an external display is connected".
 
 ### With no display on
 
 With `allowNoDisplays`, once every monitor shows another computer the Mac has nothing on screen. macOS accepts this (BetterDisplay does the same when you disconnect every display) and may list a generic stand-in display in the meantime. The watcher keeps reading the monitors, also while macOS reports its displays asleep, so a monitor switched back to the Mac gets its display back within about 2 seconds, as usual.
 
-- **BetterDisplay:** its "Auto-connect all displays when no connected displays left" (on by default) turns every display back on as soon as none is left. Turn it off (Settings > Displays > Overview > Display Connections > Connection Management Settings…), or turn on "Allow disconnecting all connected displays" there, which turns it off too. If another app turns a display back on within a minute of the last one going off while its monitor still shows another input, `display-follow` logs it once and keeps the last display on, as without the option, until the config file changes, so the two don't take turns. "Disconnect built-in display when an external display is connected" can stay on: displays `display-follow` turned off don't count as connected for it.
+- **BetterDisplay:** its "Auto-connect all displays when no connected displays left" (on by default) turns every display back on as soon as none is left. Turn it off (Settings > Displays > Overview > Display Connections > Connection Management Settings…), or turn on "Allow disconnecting all connected displays" there, which turns it off too. If another app turns a display back on within a minute of the last one going off while its monitor still shows another input, `display-follow` logs it once and keeps the last display on, as without the option, until the config file changes, so the two don't take turns. "Disconnect built-in display when an external display is connected" can stay on without `manageBuiltin`: displays `display-follow` turned off don't count as connected for it.
 - **Sleep:** if the Mac goes to sleep, switching a monitor back doesn't wake it; press a key or open the lid. After a wake every display turned off comes back on, and those whose monitor still shows another input go off again once they have settled.
 - **Getting a screen back:** switch a monitor to the Mac's input. If that doesn't bring its display back (say, the watcher isn't running), unplug and replug the monitor's cable, or log out and back in: display changes only last for the login session, and logging out stops the watcher, which turns every display back on. A keyboard shortcut set up in BetterDisplay to connect all displays works without seeing the screen too.
 

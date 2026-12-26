@@ -20,6 +20,17 @@ final class FakeSystem: System {
     var now = Date(timeIntervalSince1970: 1_000_000)
     var monitors: [String: Monitor] = [:]
     var builtinActive = true
+    /// The next this many changes of the built-in display fail, or claim success without effect.
+    var failBuiltin = 0
+    var falseSuccess = 0
+    /// Seconds a display change takes.
+    var changeTakes: TimeInterval = 0
+    /// What the power reads of a port return, instead of what its `Monitor` says.
+    var powerReading: ((String) -> Int?)?
+    /// Whether the displays are powered; false while they sleep.
+    var powered: Bool? = true
+    /// Seconds since the keyboard or pointer was last used.
+    var idle: TimeInterval? = 1000
     /// Lid closed; nil for a Mac without a lid.
     var lid: Bool? = false
     /// macOS's stand-in display: with nothing else on, a generic display that counts as active.
@@ -61,6 +72,7 @@ final class FakeSystem: System {
     }
     func readPower(port: String) -> Int? {
         guard let monitor = monitors[port], monitor.connected, !monitor.silent else { return nil }
+        if let powerReading { return powerReading(port) }
         guard !monitor.powerReads.isEmpty else { return monitor.power }
         return monitors[port]!.powerReads.removeFirst()
     }
@@ -71,26 +83,43 @@ final class FakeSystem: System {
     func freshDisplayState() -> Displays.State? { fresh }
     func hasGraphics() -> Bool? { graphics }
     func lidClosed() -> Bool? { lid }
+    func displaysPowered() -> Bool? { powered }
+    func idleTime() -> TimeInterval? { idle }
+    /// Another ID while the displays sleep.
+    func builtinDisplay() -> CGDirectDisplayID? { builtinActive && lid != true ? (powered == false ? 99 : Displays.builtinID) : nil }
 
     /// Completions of display changes, delivered after the tick that started them (like a child process).
-    var pending: [() -> Void] = []
+    var pending: [(due: Date, done: () -> Void)] = []
 
     func flush() {
-        let now = pending
-        pending = []
-        now.forEach { $0() }
+        let due = pending.filter { $0.due <= now }
+        pending.removeAll { $0.due <= now }
+        due.forEach { $0.done() }
     }
 
     func setEnabled(_ id: CGDirectDisplayID, _ enabled: Bool, completion: @escaping (Bool) -> Void) {
         actions.append("\(enabled ? "on" : "off") \(id)")
         if !enabled { stateAtLastDisable = state }
+        guard changeTakes == 0 else {
+            pending.append((now.addingTimeInterval(changeTakes), { completion(self.apply(id, enabled)) }))
+            return
+        }
+        let ok = apply(id, enabled)
+        pending.append((now, { completion(ok) }))
+    }
+
+    func apply(_ id: CGDirectDisplayID, _ enabled: Bool) -> Bool {
         let ok: Bool
-        if enabled, failEnables > 0 { failEnables -= 1; ok = false }
+        if id == Displays.builtinID {
+            ok = failBuiltin == 0
+            if !ok { failBuiltin -= 1 } else if falseSuccess > 0 { falseSuccess -= 1 } else { builtinActive = enabled }
+        }
+        else if enabled, failEnables > 0 { failEnables -= 1; ok = false }
         else if !enabled, failDisables > 0 { failDisables -= 1; ok = false }
         else if let key = monitors.first(where: { $0.value.displayID == id })?.key { monitors[key]?.online = enabled; ok = true }
         else { ok = false }
         if ok { changed() }
-        pending.append { completion(ok) }
+        return ok
     }
 
     /// One display change completed: what BetterDisplay then sees and does.
@@ -114,7 +143,7 @@ final class FakeSystem: System {
         actions.append(target.map { "mirror \(id) onto \($0)" } ?? "unmirror \(id)")
         let key = monitors.first(where: { $0.value.displayID == id })?.key
         if let key { monitors[key]?.mirroredOnto = target }
-        pending.append { completion(key != nil) }
+        pending.append((now, { completion(key != nil) }))
     }
 
     func isMirroring(_ id: CGDirectDisplayID) -> Bool { monitors.values.first { $0.displayID == id }?.mirroredOnto != nil }
@@ -126,6 +155,9 @@ final class FakeSystem: System {
 
     func loadState() -> RuntimeState { state }
     func saveState(_ state: RuntimeState) { self.state = state }
+    func restoreAll() {
+        state = StateStore.restore(state, enable: { self.actions.append("on \($0)"); return self.apply($0, true) }, unmirror: { _ in true })
+    }
 
     var display: Monitor {
         get { monitors["dispext1"]! }
@@ -440,6 +472,7 @@ func simulationChecks() {
     }
     noDisplaysChecks()
     powerChecks()
+    builtinChecks()
 }
 
 /// `allowNoDisplays` on the desk from `desk()`.

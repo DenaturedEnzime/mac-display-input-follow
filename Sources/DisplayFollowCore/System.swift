@@ -30,6 +30,12 @@ public protocol System: AnyObject {
     func hasGraphics() -> Bool?
     /// Whether the lid is closed; nil if there is no lid or it can't be read.
     func lidClosed() -> Bool?
+    /// Whether the displays are powered rather than asleep; nil if it can't be read.
+    func displaysPowered() -> Bool?
+    /// Seconds since the keyboard or pointer was last used; nil if it can't be read.
+    func idleTime() -> TimeInterval?
+    /// The built-in display's ID while it is on.
+    func builtinDisplay() -> CGDirectDisplayID?
     /// Display changes complete later, on the main queue, with whether they reported success.
     func setEnabled(_ id: CGDirectDisplayID, _ enabled: Bool, completion: @escaping (Bool) -> Void)
     func setMirror(_ id: CGDirectDisplayID, of target: CGDirectDisplayID?, completion: @escaping (Bool) -> Void)
@@ -38,6 +44,8 @@ public protocol System: AnyObject {
     func runHook(_ command: String?, event: String, monitor: String, port: String, input: Int?)
     func loadState() -> RuntimeState
     func saveState(_ state: RuntimeState)
+    /// Undoes everything in the saved state.
+    func restoreAll()
 }
 
 public final class RealSystem: System {
@@ -79,6 +87,9 @@ public final class RealSystem: System {
 
     public func hasGraphics() -> Bool? { Power.hasGraphics() }
     public func lidClosed() -> Bool? { Power.lidClosed() }
+    public func displaysPowered() -> Bool? { Power.displaysPowered() }
+    public func idleTime() -> TimeInterval? { Power.idleTime() }
+    public func builtinDisplay() -> CGDirectDisplayID? { Displays.builtin() }
     /// How long a display change may take before its child process is killed and it counts as failed.
     static let changeTimeout: TimeInterval = 15
 
@@ -110,4 +121,5 @@ public final class RealSystem: System {
 
     public func loadState() -> RuntimeState { StateStore.load() }
     public func saveState(_ state: RuntimeState) { StateStore.save(state) }
+    public func restoreAll() { StateStore.restoreAll() }
 }

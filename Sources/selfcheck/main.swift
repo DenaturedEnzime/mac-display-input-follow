@@ -86,6 +86,7 @@ check(defaults?.interval == 1 && defaults?.confirmReads == 2 && defaults?.wakeGr
       && defaults?.allowNoDisplays == false, "defaults for missing keys")
 let allowNone = try? Config.decode(Data(#"{"allowNoDisplays":true,"monitors":[]}"#.utf8))
 check(allowNone?.allowNoDisplays == true && allowNone.flatMap { try? Config.decode($0.encoded()) } == allowNone, "decodes allowNoDisplays")
+check((try? Config.decode(Data(#"{"manageBuiltin":true}"#.utf8)))?.manageBuiltin == true, "decodes manageBuiltin")
 
 // Actions and hooks
 let withHooks = try? Config.decode(Data(#"{"monitors":[{"name":"M","vendor":1,"model":2,"serial":3,"macInput":17,"action":"mirror","onAway":"echo away"}]}"#.utf8))

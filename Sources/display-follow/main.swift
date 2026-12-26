@@ -64,6 +64,9 @@ case "status":
         let mac = configured.map { "mac input \($0.macInput), action \($0.action.rawValue)" } ?? "not configured (run setup)"
         print("\(name) [\(port.port)]: \(mac); \(state); \(power)\(showing)")
     }
+    if config.manageBuiltin {
+        print("manageBuiltin: on; the built-in display is \(Displays.builtin() != nil ? "on" : "off")")
+    }
     if config.allowNoDisplays {
         print("allowNoDisplays: on; " + (Power.lidClosed().map { $0 ? "lid closed, so the last display stays on" : "lid open" } ?? "no lid"))
     }

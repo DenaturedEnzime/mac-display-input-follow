@@ -51,6 +51,8 @@ public final class Watcher {
         var nextSilentRead = Date.distantPast
         var power = MonitorPower()
         var nextPowerRead = Date.distantPast
+        /// When its power mode last read on or off, or was first read. It can stop doing so while its input still reads.
+        var lastPowerReply: Date?
         /// The display was turned off because the monitor was switched off, not because it shows another input.
         var switchedOff = false
         var isAway: Bool { away != nil }
@@ -68,6 +70,11 @@ public final class Watcher {
     /// default): the last display is then kept on, as without `allowNoDisplays`, until the config changes, so the
     /// two don't take turns turning displays off and on.
     var noneLeftUndone = false
+    var builtin = BuiltinState()
+    /// `System.displaysPowered`, or true once someone has used the Mac for 15 seconds while that still says asleep: using
+    /// it wakes the displays, but with only the stand-in one left, or a change in macOS, it might never say so.
+    var displaysPowered: Bool?
+    var usedAsleepSince: Date?
     static let noneLeftWindow: TimeInterval = 60
 
     /// Whether the watcher is following the monitors or paused because the Mac or its displays sleep
@@ -84,6 +91,7 @@ public final class Watcher {
     var asleepReads = 0
     var resumeAt = Date.distantPast
     var signalSources: [DispatchSourceSignal] = []
+    var stopped: () -> Void = { exit(0) }
 
     public init(system: System = RealSystem(), configURL: URL = Paths.config, config: Config? = nil, dryRun: Bool = false) {
         self.system = system
@@ -159,8 +167,8 @@ public final class Watcher {
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
             source.setEventHandler { [weak self] in
                 log("stopping (signal \(sig))")
-                if self?.dryRun == false { StateStore.restoreAll() }
-                exit(0)
+                if self?.dryRun == false { self?.system.restoreAll() }
+                self?.stopped()
             }
             source.resume()
             signalSources.append(source)
@@ -218,6 +226,7 @@ public final class Watcher {
         activity = .running
         asleepReads = 0
         noneLeftAt = nil
+        builtin.restedAt = resumeAt
     }
 
     /// Pauses while every display is asleep (two reads in a row, so a display change can't trip it)
@@ -301,6 +310,8 @@ public final class Watcher {
         let slow = pausedSince.map { now.timeIntervalSince($0) > 60 } ?? false
         nextFreshCheck = now.addingTimeInterval(slow ? slowFreshCheckInterval : freshCheckInterval)
         lastFresh = system.freshDisplayState() ?? .awake
+        // macOS's stand-in display, on while nothing else is, can read asleep.
+        if lastFresh == .asleep, config.manageBuiltin, displaysPowered == true { lastFresh = .awake }
         return lastFresh
     }
 
@@ -315,10 +326,14 @@ public final class Watcher {
     func tick() {
         reloadConfigIfChanged()
         allowsNoDisplays = config.allowNoDisplays && !noneLeftUndone && system.lidClosed() != true
+        displaysPowered = system.displaysPowered()
+        usedAsleepSince = displaysPowered == false && system.idleTime() ?? .infinity < 10 ? usedAsleepSince ?? system.now : nil
+        if let since = usedAsleepSince, system.now.timeIntervalSince(since) >= 15 { displaysPowered = true }
         guard followDisplaySleep() else { return }
         guard system.now >= resumeAt else { return }
         defer { saveState() }
-        let connected = system.externalPorts()
+        var connected = system.externalPorts()
+        if config.manageBuiltin { connected.append(PortSnapshot(port: Self.builtinPort, identity: nil, displayID: system.builtinDisplay())) }
         var active = system.activeDisplayCount()
         var seen: [String: PortState] = [:]
         let onlineIDs = Set(connected.compactMap(\.displayID))
@@ -360,6 +375,7 @@ public final class Watcher {
         let port = snap.port
         let online = snap.displayID != nil
         let name = "\(state.identity?.name ?? "display") [\(port)]"
+        if port == Self.builtinPort { followBuiltin(&state, isOn: online, active: &active); return }
 
         // Observed on: whatever we thought, it is on now (our restore worked, or it was turned on elsewhere).
         let turnedOnElsewhere = online && state.away == .off && state.restore == nil
@@ -385,7 +401,9 @@ public final class Watcher {
         let readable = !silent || now >= state.nextSilentRead
         let input = readable ? system.readInput(port: port) : nil
         if readable, now >= state.nextPowerRead {
-            state.power.read(system.readPower(port: port), required: config.confirmReads)
+            let mode = system.readPower(port: port)
+            state.power.read(mode, required: config.confirmReads)
+            if mode == MonitorPower.on || mode == MonitorPower.off || state.lastPowerReply == nil { state.lastPowerReply = now }
             state.nextPowerRead = state.power.lastRead == state.power.mode ? now.addingTimeInterval(powerReadInterval) : now
         }
         if input != nil { state.lastReply = now }
@@ -393,7 +411,7 @@ public final class Watcher {
 
         if turnedOnElsewhere, let since = noneLeftAt {
             noneLeftAt = nil
-            if allowsNoDisplays, input != monitor.macInput, now.timeIntervalSince(since) < Self.noneLeftWindow {
+            if allowsNoDisplays, !state.switchedOff, input != monitor.macInput, now.timeIntervalSince(since) < Self.noneLeftWindow {
                 noneLeftUndone = true
                 allowsNoDisplays = false
                 log("\(name): display \(snap.displayID!) was turned back on \(Int(now.timeIntervalSince(since)))s after the last display "
@@ -449,8 +467,10 @@ public final class Watcher {
             decision = .none
         }
         if state.power.mode == MonitorPower.off {
-            // Whatever its input. The last display stays on, as its windows would have nowhere to go.
-            decision = !state.isAway && active > 1 && monitor.action != .none ? .away(input: nil) : .none
+            // Whatever its input. The last display stays on, as its windows would have nowhere to go, unless the built-in
+            // one takes over: another app may turn that off for as long as a monitor's display is on.
+            let allowed = active > 1 || allowsNoDisplays && config.manageBuiltin && monitor.action == .disable
+            decision = !state.isAway && allowed && monitor.action != .none ? .away(input: nil) : .none
         }
         switch state.confirmer.confirm(decision, required: config.confirmReads) {
         case .none:
@@ -460,19 +480,8 @@ public final class Watcher {
             switch monitor.action {
             case .disable:
                 guard let id = snap.displayID else { return }
-                let last = active <= 1
-                log("\(label) -> disabling display \(id)\(last ? ", the last display on (allowNoDisplays)" : "")")
-                if last, !dryRun { noneLeftAt = now }
-                // Recorded first, so a crash or a change reported as failed can't leave it off unrecorded.
-                state.away = .off
                 state.switchedOff = input == nil
-                ports[port] = state
-                saveState()
-                active -= 1
-                change(port: port, what: "disable display \(id)", { self.system.setEnabled(id, false, completion: $0) }) { state, ok in
-                    // If it went off anyway, the next tick sees it off and follows it.
-                    if !ok { state.away = nil }
-                }
+                disableDisplay(&state, port: port, id: id, active: &active, why: label)
             case .mirror:
                 guard let id = snap.displayID, let target = system.mirrorTarget(for: id) else { return }
                 log("\(label) -> mirroring display \(id) onto \(target)")
@@ -495,6 +504,21 @@ public final class Watcher {
         if !state.isAway, let input { runBackHookIfDue(&state, monitor: monitor, port: port, input: input) }
     }
 
+    func disableDisplay(_ state: inout PortState, port: String, id: CGDirectDisplayID, active: inout Int, why: String) {
+        let last = active <= 1
+        log("\(why) -> disabling display \(id)\(last ? ", the last display on (allowNoDisplays)" : "")")
+        if last, !dryRun { noneLeftAt = system.now }
+        // Recorded first, so a crash or a change reported as failed can't leave it off unrecorded.
+        state.away = .off
+        ports[port] = state
+        saveState()
+        active -= 1
+        change(port: port, what: "disable display \(id)", { self.system.setEnabled(id, false, completion: $0) }) { state, ok in
+            // If it went off anyway, the next tick sees it off and follows it.
+            if !ok { state.away = nil }
+        }
+    }
+
     /// Turns the port's display back on, at most as often as the backoff allows, never giving up. The
     /// change completes later; `away` is cleared once it reports success or the display is seen on.
     func restoreDisplay(_ state: inout PortState, port: String, reason: String) {
@@ -513,13 +537,15 @@ public final class Watcher {
     func restoreFinished(port: String, id: CGDirectDisplayID, ok: Bool) {
         inFlight.remove(port)
         guard var state = ports[port], var restore = state.restore else { return }
+        restore.attempts += 1
+        let wait = Policy.restoreBackoff(attempts: restore.attempts)
+        restore.next = system.now.addingTimeInterval(wait)
         if ok {
-            if restore.attempts > 0 { log("display \(id) [\(port)] back on after \(restore.attempts + 1) attempts") }
+            if restore.attempts > 1 { log("display \(id) [\(port)] back on after \(restore.attempts) attempts") }
             markOn(&state)
+            // Something may turn it off again straight away, so the backoff goes on until it has stayed on.
+            if port == Self.builtinPort { state.restore = restore }
         } else {
-            restore.attempts += 1
-            let wait = Policy.restoreBackoff(attempts: restore.attempts)
-            restore.next = system.now.addingTimeInterval(wait)
             state.restore = restore
             if restore.attempts == 1 || restore.attempts % 10 == 0 {
                 log("could not enable display \(id) [\(port)] (attempt \(restore.attempts)); retrying in \(Int(wait))s")

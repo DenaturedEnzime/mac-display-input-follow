@@ -22,6 +22,12 @@ public enum Displays {
         }
     }
 
+    /// The ID macOS gives the built-in display on Apple Silicon. Off, it isn't listed, so it can't be looked up.
+    public static let builtinID: CGDirectDisplayID = 1
+
+    /// The built-in display's ID while it is on.
+    public static func builtin(in displays: [DisplayInfo] = online()) -> CGDirectDisplayID? { displays.first(where: \.builtin)?.id }
+
     public static func activeCount() -> Int { online().filter(\.active).count }
 
     /// Whether anything is on screen. The exit status of `display-follow display-state`.
