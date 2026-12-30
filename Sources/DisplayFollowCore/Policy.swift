@@ -46,11 +46,11 @@ extension Policy {
         return now < until
     }
 
-    /// How long the monitors in use have to stay the same before the built-in display is changed. A monitor that drops
-    /// out for a moment can look gone until the next `RealSystem.discoveryInterval`.
+    /// How long the monitors in use have to stay the same before the built-in display is changed, unless all are switched
+    /// off. A monitor that drops out for a moment can look gone until the next `RealSystem.discoveryInterval`.
     public static let builtinDelay: TimeInterval = 8
     /// How long one has to be in use without a break before the built-in display is turned off for it.
-    public static let builtinOffDelay: TimeInterval = 30
+    public static let builtinOffDelay: TimeInterval = 10
     /// Without one in use for that long, the built-in display is turned on after this, whatever the monitors report.
     public static let builtinUndecided: TimeInterval = 60
     /// How long the built-in display has to stay on for turning it on to count as having worked.

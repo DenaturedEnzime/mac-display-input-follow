@@ -51,6 +51,8 @@ public final class Watcher {
         var nextPowerRead = Date.distantPast
         /// When its power mode last read on or off, or was first read. It can stop doing so while its input still reads.
         var lastPowerReply: Date?
+        /// When its power mode last read off, even once.
+        var lastPowerOff: Date?
         /// The display was turned off because the monitor was switched off, not because it shows another input.
         var switchedOff = false
         /// Its port is gone: unplugged, or its link dropped out. Only kept while its display is off.
@@ -429,6 +431,7 @@ public final class Watcher {
         if readable, now >= state.nextPowerRead {
             let mode = system.readPower(port: port)
             state.power.read(mode, required: config.confirmReads)
+            if mode == MonitorPower.off { state.lastPowerOff = now }
             if mode == MonitorPower.on || mode == MonitorPower.off || state.lastPowerReply == nil { state.lastPowerReply = now }
             state.nextPowerRead = state.power.lastRead == state.power.mode ? now.addingTimeInterval(powerReadInterval) : now
         }
@@ -493,9 +496,13 @@ public final class Watcher {
             decision = .none
         }
         if state.power.mode == MonitorPower.off {
-            // Whatever its input. The last display stays on, as its windows would have nowhere to go, unless the built-in
-            // one takes over: another app may turn that off for as long as a monitor's display is on.
-            let allowed = active > 1 || allowsNoDisplays && config.manageBuiltin && monitor.action == .disable
+            // Whatever its input. The last display stays on until the built-in one is, so its windows have somewhere to go,
+            // unless another monitor in use keeps that one off, or turning it on was tried: another app may turn it off for
+            // as long as a monitor's display is on.
+            let builtinStaysOff = builtin.inUse?.keys.contains { $0 != port } ?? false
+            let builtinTried = ports[Self.builtinPort]?.restore?.attempts ?? 0 > 0
+            let allowed = active > 1
+                || allowsNoDisplays && config.manageBuiltin && monitor.action == .disable && (builtinStaysOff || builtinTried)
             decision = !state.isAway && allowed && monitor.action != .none ? .away(input: nil) : .none
         }
         switch state.confirmer.confirm(decision, required: config.confirmReads) {

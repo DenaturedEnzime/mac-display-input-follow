@@ -6,6 +6,9 @@ struct BuiltinState {
     /// Ports of the monitors in use, each with since when without a break, and when that last changed.
     var inUse: [String: Date]?
     var changedAt = Date.distantPast
+    /// The monitors that are plugged in, and when that last changed.
+    var connected: Set<String> = []
+    var connectedAt = Date.distantPast
     /// When one of them had last been in use for `builtinOffDelay`.
     var steadyAt = Date.distantPast
     /// The monitors in use when the display was last set, or left on; nil to set it again.
@@ -31,8 +34,9 @@ extension Watcher {
         // Not one whose power mode stopped reading, as it may be off, or whose display can't be turned on: better a
         // display too many than none. For the same reason `ddcLossTimeout` 0 doesn't mean never here.
         let timeout = config.ddcLossTimeout > 0 ? config.ddcLossTimeout : Config().ddcLossTimeout
-        let monitors = ports.filter {
-            !$0.value.gone && $0.value.identity.flatMap(config.monitor) != nil && ($0.value.restore?.attempts ?? 0) == 0
+        let connected = ports.filter { !$0.value.gone && $0.value.identity.flatMap(config.monitor) != nil }
+        let monitors = connected.filter {
+            ($0.value.restore?.attempts ?? 0) == 0
                 && !($0.value.unseenSinceWake && ($0.value.isAway || now.timeIntervalSince(builtin.restedAt) > timeout))
                 && !Policy.ddcLost(lastReply: max($0.value.lastPowerReply ?? now, builtin.restedAt), now: now, timeout: timeout)
         }
@@ -46,7 +50,15 @@ extension Watcher {
         let since = Dictionary(uniqueKeysWithValues: inUse.map { ($0, before?[$0] ?? now) })
         builtin.inUse = since
         if before.map({ Set($0.keys) }) != inUse || monitors.contains(where: { $0.value.power.mode == nil }) { builtin.changedAt = now }
-        let steady = since.values.contains { now.timeIntervalSince($0) > Policy.builtinOffDelay }
+        if Set(connected.keys) != builtin.connected { (builtin.connected, builtin.connectedAt) = (Set(connected.keys), now) }
+        // Certain, so without `builtinDelay`, unless one was just unplugged: it might be back in a moment.
+        let allOff = !connected.isEmpty && connected.values.allSatisfy { $0.power.mode == MonitorPower.off }
+            && now.timeIntervalSince(builtin.connectedAt) >= Policy.builtinDelay
+        // Counted between readings, as the clock also runs while the monitor is silent or a display change is under way.
+        let steady = since.contains { port, start in
+            guard let state = ports[port], let reply = state.lastPowerReply else { return false }
+            return reply.timeIntervalSince(max(start, state.lastPowerOff ?? start)) > Policy.builtinOffDelay
+        }
         if steady || before == nil { builtin.steadyAt = now }
         guard now.timeIntervalSince(builtin.restedAt) >= Policy.builtinDelay else { return }
 
@@ -63,7 +75,7 @@ extension Watcher {
         }
         // Readings that keep changing mustn't leave the Mac without a screen.
         if now.timeIntervalSince(max(builtin.steadyAt, builtin.restedAt)) >= Policy.builtinUndecided { inUse = [] }
-        else if now.timeIntervalSince(builtin.changedAt) < Policy.builtinDelay { return }
+        else if !allOff, now.timeIntervalSince(builtin.changedAt) < Policy.builtinDelay { return }
         let leftOn = !inUse.isEmpty && builtin.setFor.map(inUse.isSubset) ?? false
         if leftOn || isOn == inUse.isEmpty {
             builtin.setFor = inUse

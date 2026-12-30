@@ -105,13 +105,13 @@ When the watcher stops (`make stop`, `make uninstall`, logout, Ctrl-C) or you ru
 
 ### Monitors switched off
 
-A monitor switched off with its own button can stay connected and keep reporting the Mac's input. So the watcher also reads the power mode (VCP `0xD6`), and while a monitor is off, does what its `action` says. No hooks run for this, and the last display stays on, unless both `allowNoDisplays` and `manageBuiltin` are on. A monitor that doesn't report its power mode counts as on here, so its display is left alone.
+A monitor switched off with its own button can stay connected and keep reporting the Mac's input. So the watcher also reads the power mode (VCP `0xD6`), and while a monitor is off, does what its `action` says. No hooks run for this, and the last display stays on, unless both `allowNoDisplays` and `manageBuiltin` are on: then it goes off too, once the built-in display is on, turning it on was tried, or another monitor in use keeps that off. A monitor that doesn't report its power mode counts as on here, so its display is left alone.
 
 ### The built-in display
 
 With `manageBuiltin`, the built-in display is off while a monitor in the config is plugged in and switched on, whichever computer it shows, and on otherwise. Other external displays don't count, and nothing changes while the lid is closed or the displays sleep.
 
-It comes on about 10 seconds after the last monitor is unplugged or switched off, or up to about a minute if its readings stop or keep changing, so a monitor dropping out for a moment doesn't matter. It goes off once a monitor has been in use for 30 seconds without a break.
+It comes on a few seconds after the last monitor is switched off. After the last one is unplugged it takes about 10 seconds, so a monitor dropping out for a moment doesn't matter, and up to about a minute if readings stop or keep changing. It goes off once a monitor has been in use for 10 seconds without a break.
 
 After the Mac woke, a monitor only counts once it has shown the Mac or was switched off and on, as the computer it shows may be off too. One whose display is still on gets about half a minute for that. So the built-in display comes on if no monitor shows the Mac by then, or once the last one that does is unplugged or switched off. This is forgotten when the watcher restarts.
 

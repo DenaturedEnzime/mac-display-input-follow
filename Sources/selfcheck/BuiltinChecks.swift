@@ -110,10 +110,10 @@ func builtinChecks() {
         fake.switchOff("dispext1")
         run(w, fake, seconds: 15)
         fake.switchOn("dispext1", w)
-        run(w, fake, seconds: 20)
+        run(w, fake, seconds: 8)
         fake.switchOff("dispext1")
         run(w, fake, seconds: 60)
-        check(fake.builtinActions == ["on 1", "off 1", "on 1"], "builtin: stays on if one is on for 20s only (\(fake.builtinActions))")
+        check(fake.builtinActions == ["on 1", "off 1", "on 1"], "builtin: stays on if one is on for 8s only (\(fake.builtinActions))")
     }
     do {  // off without ever saying so
         let (w, fake) = managedDesk()
@@ -234,7 +234,7 @@ func builtinChecks() {
         fake.betterDisplay = true
         ["dispext0", "dispext1"].forEach { fake.switchOff($0) }
         run(w, fake, seconds: 60)
-        check(fake.actions == ["off 3", "off 2", "on 1"], "builtin: on with BetterDisplay's rule (\(fake.actions))")
+        check(fake.actions == ["off 3", "on 1", "bd: built-in off", "off 2", "on 1"], "builtin: on with BetterDisplay's rule (\(fake.actions))")
     }
     for undoneAfter in [1, 20] {  // turned off again each time: no loop, but never given up either
         let (w, fake) = managedDesk()
