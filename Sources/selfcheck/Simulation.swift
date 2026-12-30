@@ -466,6 +466,7 @@ func simulationChecks() {
     builtinChecks()
     sleepChecks()
     unplugChecks()
+    fastChecks()
 }
 
 /// `allowNoDisplays` on the desk from `desk()`.
