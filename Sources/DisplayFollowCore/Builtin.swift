@@ -36,7 +36,7 @@ extension Watcher {
         let timeout = config.ddcLossTimeout > 0 ? config.ddcLossTimeout : Config().ddcLossTimeout
         let connected = ports.filter { !$0.value.gone && $0.value.identity.flatMap(config.monitor) != nil }
         let monitors = connected.filter {
-            ($0.value.restore?.attempts ?? 0) == 0
+            $0.value.displayID != nil && ($0.value.restore?.attempts ?? 0) == 0
                 && !($0.value.unseenSinceWake && ($0.value.isAway || now.timeIntervalSince(builtin.restedAt) > timeout))
                 && !Policy.ddcLost(lastReply: max($0.value.lastPowerReply ?? now, builtin.restedAt), now: now, timeout: timeout)
         }
@@ -46,6 +46,9 @@ extension Watcher {
             $0.value.power.mode == MonitorPower.on && $0.value.power.lastRead == MonitorPower.on
                 && !($0.value.switchedOff && $0.value.isAway)
         }.keys)
+        // One should be on but isn't, and no other is: then one showing another computer doesn't count either.
+        if connected.values.contains(where: { $0.restore?.attempts ?? 0 > 1 }),
+           !connected.values.contains(where: { !$0.isAway && $0.restore == nil }) { inUse = [] }
         let before = builtin.inUse
         let since = Dictionary(uniqueKeysWithValues: inUse.map { ($0, before?[$0] ?? now) })
         builtin.inUse = since

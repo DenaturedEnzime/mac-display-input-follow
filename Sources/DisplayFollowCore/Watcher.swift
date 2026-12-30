@@ -408,8 +408,9 @@ public final class Watcher {
 
         // Observed on: whatever we thought, it is on now (our restore worked, or it was turned on elsewhere).
         let turnedOnElsewhere = online && state.away == .off && state.restore == nil
-        if online, state.away == .off {
-            state.away = nil
+        if online {
+            if state.away == .off { state.away = nil }
+            if let attempts = state.restore?.attempts, attempts > 1 { log("display \(snap.displayID!) [\(port)] back on after \(attempts) attempts") }
             state.restore = nil
         }
         if let id = snap.displayID, state.away == .mirrored, !system.isMirroring(id) { state.away = nil }
@@ -456,7 +457,7 @@ public final class Watcher {
         // is followed like one it did.
         if !online, monitor.action == .disable, state.displayID != nil {
             if state.away == nil {
-                log("\(name): display \(state.displayID!) is off; following it")
+                if state.restore == nil { log("\(name): display \(state.displayID!) is off; following it") }
                 state.away = .off
             }
             let reason: String?
@@ -470,7 +471,7 @@ public final class Watcher {
             } else { reason = nil }
             if let reason {
                 restoreDisplay(&state, port: port, reason: reason)
-            } else {
+            } else if input != nil || state.power.mode == MonitorPower.off {
                 state.restore = nil
             }
             if !state.isAway, let input { runBackHookIfDue(&state, monitor: monitor, port: port, input: input) }
@@ -574,10 +575,11 @@ public final class Watcher {
         let wait = Policy.restoreBackoff(attempts: restore.attempts)
         restore.next = system.now.addingTimeInterval(wait)
         if ok {
-            if restore.attempts > 1 { log("display \(id) [\(port)] back on after \(restore.attempts) attempts") }
+            // A monitor's is logged once it is seen on.
+            if port == Self.builtinPort, restore.attempts > 1 { log("macOS says display \(id) [\(port)] is on (attempt \(restore.attempts))") }
             markOn(&state)
-            // Something may turn it off again straight away, so the backoff goes on until it has stayed on.
-            if port == Self.builtinPort { state.restore = restore }
+            // Keep the backoff until the display is seen on (the built-in one: has stayed on), as something may undo it.
+            state.restore = restore
         } else {
             state.restore = restore
             if restore.attempts == 1 || restore.attempts % 10 == 0 {
