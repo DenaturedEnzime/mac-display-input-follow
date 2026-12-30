@@ -32,7 +32,7 @@ extension Watcher {
         // display too many than none. For the same reason `ddcLossTimeout` 0 doesn't mean never here.
         let timeout = config.ddcLossTimeout > 0 ? config.ddcLossTimeout : Config().ddcLossTimeout
         let monitors = ports.filter {
-            $0.value.identity.flatMap(config.monitor) != nil && ($0.value.restore?.attempts ?? 0) == 0
+            !$0.value.gone && $0.value.identity.flatMap(config.monitor) != nil && ($0.value.restore?.attempts ?? 0) == 0
                 && !($0.value.unseenSinceWake && ($0.value.isAway || now.timeIntervalSince(builtin.restedAt) > timeout))
                 && !Policy.ddcLost(lastReply: max($0.value.lastPowerReply ?? now, builtin.restedAt), now: now, timeout: timeout)
         }

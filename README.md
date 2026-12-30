@@ -97,9 +97,9 @@ Every second the watcher compares what it sees with what should be. A display th
 - its monitor is switched on again, for a moment even if it shows another input by then;
 - the monitor stops answering over DDC for `ddcLossTimeout` seconds, unless it was switched off;
 - nothing else is on screen (for example, the lid is closed), unless `allowNoDisplays` applies;
-- its monitor is removed from the config, or disappears (unplugged, or its link dropping out in standby).
+- its monitor is removed from the config.
 
-This doesn't depend on how the display got there: a display found off on a port the watcher knows is followed the same way, even after a crash or when macOS reported a change as failed that happened anyway. If macOS refuses to turn a display on, the watcher retries, quickly at first and then once a minute, until it works; it never gives up.
+This doesn't depend on how the display got there: a display found off on a port the watcher knows is followed the same way, even after a crash or when macOS reported a change as failed that happened anyway. If macOS refuses to turn a display on, the watcher retries, quickly at first and then once a minute, until it works. It stops while the monitor is unplugged. If a monitor whose display ID isn't known turns up on another port, it tries the old ID, as it may be the same monitor.
 
 When the watcher stops (`make stop`, `make uninstall`, logout, Ctrl-C) or you run `display-follow restore`, it turns back on every display it turned off. Displays that can't be turned on stay in the state file for the next run.
 

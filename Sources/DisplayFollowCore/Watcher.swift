@@ -53,6 +53,8 @@ public final class Watcher {
         var lastPowerReply: Date?
         /// The display was turned off because the monitor was switched off, not because it shows another input.
         var switchedOff = false
+        /// Its port is gone: unplugged, or its link dropped out. Only kept while its display is off.
+        var gone = false
         /// It hasn't shown the Mac or read as switched off since the Mac woke. The computer it shows may be off too, so it
         /// doesn't keep the built-in display off. While its display is on it does for `ddcLossTimeout`: it may not answer yet.
         var unseenSinceWake = false
@@ -349,6 +351,11 @@ public final class Watcher {
             ports[other.port]?.displayID = old
         }
 
+        // A monitor plugged in with its display off under an ID that isn't known: perhaps one that was on another port.
+        let pluggedInOff = connected.contains {
+            $0.displayID == nil && ports[$0.port]?.displayID == nil && $0.identity.flatMap(config.monitor) != nil
+        }
+
         // Ports that are gone (unplugged, or the link dropped out in standby).
         for (port, var state) in ports where !connected.contains(where: { $0.port == port }) {
             let name = "\(state.identity?.name ?? "display") [\(port)]"
@@ -362,17 +369,26 @@ public final class Watcher {
                 if state.hooksAway { forgetHooks(&state, port: port) }
                 continue
             }
-            // Turn it on and forget it only once that works: a display left off and forgotten stays off.
-            // (Once on, `away` is cleared and the next tick forgets it above.)
-            // A monitor drops out for a moment as it is switched on.
-            state.power = MonitorPower()
-            restoreDisplay(&state, port: port, reason: "disconnected while off")
+            if port == Self.builtinPort {  // `manageBuiltin` was turned off
+                restoreDisplay(&state, port: port, reason: "no longer managed")
+            } else {
+                if !state.gone { log("\(name) disconnected while off; waiting for it to be plugged in again") }
+                state.gone = true
+                // As if plugged in just now once it is back. A monitor drops out for a moment as it is switched on.
+                state.power = MonitorPower()
+                state.lastReply = system.now
+                if pluggedInOff { restoreDisplay(&state, port: port, reason: "perhaps on another port now") } else { state.restore = nil }
+            }
             seen[port] = state
         }
 
         for snap in connected {
             var state = ports[snap.port] ?? PortState(lastReply: system.now)
             if let identity = snap.identity { state.identity = identity }
+            if state.gone {
+                state.gone = false
+                noneLeftAt = nil  // macOS turns on what is plugged in; that isn't another app
+            }
             if let id = snap.displayID { state.displayID = id }
             if !inFlight.contains(snap.port) { reconcile(&state, snap: snap, active: &active) }
             seen[snap.port] = state

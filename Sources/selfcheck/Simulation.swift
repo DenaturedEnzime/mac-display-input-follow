@@ -327,24 +327,16 @@ func simulationChecks() {
         run(w, fake, seconds: 3)
         check(fake.stateAtLastDisable?.off == ["dispext1": 3], "sim: away recorded before the disable")
     }
-    do {  // monitor gone while off: retried until on; an ID now on another port is dropped
+    do {  // monitor gone while off: an ID now on another port is dropped
         let (w, fake) = simulation()
+        fake.monitors["dispext2"] = FakeSystem.Monitor(identity: MonitorIdentity(name: "Other", vendor: 9, model: 9, serial: 9), displayID: 4)
         fake.display.input = 15
         run(w, fake, seconds: 3)
         fake.display.connected = false
-        fake.failEnables = 3
-        run(w, fake, seconds: 30)
-        check(fake.state.off.isEmpty && fake.actions.filter { $0 == "on 3" }.count == 4,
-              "sim: gone while off is retried until it works")
-        let (w2, fake2) = simulation()
-        fake2.monitors["dispext2"] = FakeSystem.Monitor(identity: MonitorIdentity(name: "Other", vendor: 9, model: 9, serial: 9), displayID: 4)
-        fake2.display.input = 15
-        run(w2, fake2, seconds: 3)
-        fake2.display.connected = false
-        fake2.monitors["dispext2"]?.displayID = 3  // ID reused by another monitor
-        fake2.failEnables = 1000
-        run(w2, fake2, seconds: 5)
-        check(fake2.state.off.isEmpty, "sim: record whose ID is on another port is dropped")
+        fake.monitors["dispext2"]?.displayID = 3  // ID reused by another monitor
+        fake.failEnables = 1000
+        run(w, fake, seconds: 5)
+        check(fake.state.off.isEmpty, "sim: record whose ID is on another port is dropped")
     }
     do {  // hooks stay balanced when the monitor is unplugged while away
         let (w, fake) = simulation(action: .none, hooks: true)
