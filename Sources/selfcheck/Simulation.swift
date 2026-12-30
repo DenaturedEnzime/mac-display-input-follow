@@ -247,7 +247,7 @@ func simulationChecks() {
         run(w, fake, seconds: 15)
         check(fake.actions == ["off 3", "on 3", "off 3"], "sim: another input after settling turns it off")
     }
-    do {  // a dark wake does nothing; a full wake turns displays back on
+    for input in [17, nil] {  // a dark wake does nothing; after a full wake, on if it shows the Mac or stopped answering
         let (w, fake) = simulation()
         fake.display.input = 15
         run(w, fake, seconds: 3)
@@ -255,13 +255,12 @@ func simulationChecks() {
         fake.graphics = false
         run(w, fake, seconds: 120)
         check(fake.actions == ["off 3"], "sim: nothing happens in a dark wake")
+        fake.display.input = input
         fake.graphics = true
         run(w, fake, seconds: 3)
-        check(fake.actions == ["off 3"], "sim: wake restore waits for wakeGrace")
-        run(w, fake, seconds: 4)
-        check(fake.actions == ["off 3", "on 3"], "sim: full wake turns the display back on")
-        run(w, fake, seconds: 20)
-        check(fake.actions == ["off 3", "on 3", "off 3"], "sim: still on the other input after settling: off again")
+        check(fake.actions == ["off 3"], "sim: a wake waits for wakeGrace")
+        run(w, fake, seconds: input == nil ? 40 : 4)
+        check(fake.actions == ["off 3", "on 3"], "sim: on after a full wake, input \(input as Any)")
     }
     do {  // the monitor jumps to another input while the Mac sleeps or wakes: the display stays on
         let (w, fake) = simulation()
@@ -531,18 +530,15 @@ func noDisplaysChecks() {
         check(fake.actions == ["off 3", "off 2", "on 3", "on 2", "off 3", "off 2"] && fake.realActive == 0,
               "none: the next watcher turns both off again (\(fake.actions))")
     }
-    do {  // no display on through a sleep: both on after the wake, off again once still away after the settle
+    do {  // no display on through a sleep: both stay off after the wake
         let (w, fake) = desk()
         bothAway(w, fake)
         w.pause("will sleep")
         fake.graphics = false
         run(w, fake, seconds: 120)
         fake.graphics = true
-        run(w, fake, seconds: 7)
-        check(fake.actions == ["off 3", "off 2", "on 3", "on 2"] && fake.realActive == 2, "none: a wake turns both on (\(fake.actions))")
-        run(w, fake, seconds: 40)
-        check(fake.actions == ["off 3", "off 2", "on 3", "on 2", "off 3", "off 2"] && fake.realActive == 0,
-              "none: still away after the wake settle: no display on again (\(fake.actions))")
+        run(w, fake, seconds: 60)
+        check(fake.actions == ["off 3", "off 2"], "none: a wake turns neither on (\(fake.actions))")
         fake.setInput("dispext1", 18)
         run(w, fake, seconds: 3)
         check(fake.online("dispext1"), "none: back after the wake")

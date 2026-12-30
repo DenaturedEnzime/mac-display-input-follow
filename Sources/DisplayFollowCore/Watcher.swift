@@ -5,7 +5,7 @@ import Foundation
 /// Follows each external monitor's input and turns its display off, mirrors it or runs hooks.
 ///
 /// Each tick reconciles every port from what is observed rather than from what was attempted: a display
-/// that is off while its monitor shows the Mac (or after a wake, or with nothing else on screen) is turned
+/// that is off while its monitor shows the Mac (or with nothing else on screen) is turned
 /// back on, retrying with backoff until it is, whatever got it there. The last display ID seen on each port
 /// is kept on disk so this works after a restart too.
 public final class Watcher {
@@ -42,8 +42,6 @@ public final class Watcher {
         var settleUntil: Date?
         var settleLogged = false
         var restore: Restore?
-        /// Turn the display back on regardless of input: set at wake (see `resume`).
-        var restoreAfterWake = false
         /// After a turn-off or mirror reported as failed: don't try again before this.
         var nextChange: Date?
         var changeFailures = 0
@@ -55,6 +53,9 @@ public final class Watcher {
         var lastPowerReply: Date?
         /// The display was turned off because the monitor was switched off, not because it shows another input.
         var switchedOff = false
+        /// It hasn't shown the Mac or read as switched off since the Mac woke. The computer it shows may be off too, so it
+        /// doesn't keep the built-in display off. While its display is on it does for `ddcLossTimeout`: it may not answer yet.
+        var unseenSinceWake = false
         var isAway: Bool { away != nil }
     }
     var ports: [String: PortState] = [:]
@@ -71,8 +72,9 @@ public final class Watcher {
     /// two don't take turns turning displays off and on.
     var noneLeftUndone = false
     var builtin = BuiltinState()
-    /// `System.displaysPowered`, or true once someone has used the Mac for 15 seconds while that still says asleep: using
-    /// it wakes the displays, but with only the stand-in one left, or a change in macOS, it might never say so.
+    /// `System.displaysPowered`, unless the Mac was used for 15 seconds while that said asleep: true from then until it says
+    /// awake. Using the Mac wakes the displays, but with only the stand-in one left, or a change in macOS, it might never
+    /// say so.
     var displaysPowered: Bool?
     var usedAsleepSince: Date?
     static let noneLeftWindow: TimeInterval = 60
@@ -206,18 +208,13 @@ public final class Watcher {
         log("paused (\(reason))")
     }
 
-    /// While asleep the other source may have gone away (or the monitor been powered off and on). A monitor
-    /// left on an input with no signal never comes back to the Mac by itself, because a display turned off
-    /// sends no signal for its auto input-select to find. So every display turned off is turned back on once
-    /// `wakeGrace` is over; the watcher turns it off again if the other input is still in use. Mirrored
-    /// displays still send a signal and are left alone.
     func resume(_ reason: String) {
         resumeAt = system.now.addingTimeInterval(config.wakeGrace)
         for key in ports.keys {
+            ports[key]?.unseenSinceWake = true
             ports[key]?.confirmer = Confirmer()
             // Time asleep is not DDC silence.
             ports[key]?.lastReply = resumeAt
-            if ports[key]?.away == .off { ports[key]?.restoreAfterWake = true }
             // The monitor may have jumped to another input while the Mac's signal was gone.
             ports[key]?.settleUntil = resumeAt.addingTimeInterval(Policy.settleAfterWake)
             ports[key]?.settleLogged = false
@@ -262,10 +259,15 @@ public final class Watcher {
             resume("displays awake")
             return true
         case .pausedForDisplays(let since):
-            guard let fresh = freshState(pausedSince: since), fresh != .asleep else { return false }
+            guard displaysPowered != false, let fresh = freshState(pausedSince: since), fresh != .asleep else { return false }
             resume("displays awake")
             return true
         case .running:
+            // Whatever macOS lists: asleep, the displays can have other IDs, so the monitors' own look off.
+            if displaysPowered == false {
+                pause("displays asleep", for: .displays)
+                return false
+            }
             // With every followed display off there may be no display of the Mac on at all, so none whose sleep should
             // pause the watcher (macOS may report a stand-in display asleep), and a monitor switching back has to be seen.
             if allowsNoDisplays, !ports.isEmpty, ports.values.allSatisfy({ $0.away == .off }) {
@@ -327,8 +329,10 @@ public final class Watcher {
         reloadConfigIfChanged()
         allowsNoDisplays = config.allowNoDisplays && !noneLeftUndone && system.lidClosed() != true
         displaysPowered = system.displaysPowered()
-        usedAsleepSince = displaysPowered == false && system.idleTime() ?? .infinity < 10 ? usedAsleepSince ?? system.now : nil
-        if let since = usedAsleepSince, system.now.timeIntervalSince(since) >= 15 { displaysPowered = true }
+        if case .pausedForSystem = activity { usedAsleepSince = nil }
+        else if displaysPowered != false { usedAsleepSince = nil }
+        else if let since = usedAsleepSince, system.now.timeIntervalSince(since) >= 15 { displaysPowered = true }
+        else { usedAsleepSince = system.idleTime() ?? .infinity < 10 ? usedAsleepSince ?? system.now : nil }
         guard followDisplaySleep() else { return }
         guard system.now >= resumeAt else { return }
         defer { saveState() }
@@ -337,6 +341,13 @@ public final class Watcher {
         var active = system.activeDisplayCount()
         var seen: [String: PortState] = [:]
         let onlineIDs = Set(connected.compactMap(\.displayID))
+
+        // A display came on under the ID remembered for another port whose display is off: the two were swapped.
+        for snap in connected where snap.port != Self.builtinPort {
+            guard let id = snap.displayID, let old = ports[snap.port]?.displayID, old != id,
+                  let other = connected.first(where: { $0.displayID == nil && ports[$0.port]?.displayID == id }) else { continue }
+            ports[other.port]?.displayID = old
+        }
 
         // Ports that are gone (unplugged, or the link dropped out in standby).
         for (port, var state) in ports where !connected.contains(where: { $0.port == port }) {
@@ -383,7 +394,6 @@ public final class Watcher {
             state.away = nil
             state.restore = nil
         }
-        if online { state.restoreAfterWake = false }
         if let id = snap.displayID, state.away == .mirrored, !system.isMirroring(id) { state.away = nil }
 
         guard let identity = state.identity, let monitor = config.monitor(identity) else {
@@ -407,6 +417,7 @@ public final class Watcher {
             state.nextPowerRead = state.power.lastRead == state.power.mode ? now.addingTimeInterval(powerReadInterval) : now
         }
         if input != nil { state.lastReply = now }
+        if input == monitor.macInput || state.power.mode == MonitorPower.off { state.unseenSinceWake = false }
         if silent, input == nil, now >= state.nextSilentRead { state.nextSilentRead = now.addingTimeInterval(silentReadInterval) }
 
         if turnedOnElsewhere, let since = noneLeftAt {
@@ -435,7 +446,6 @@ public final class Watcher {
             else if state.power.mode == MonitorPower.off { reason = nil }
             else if state.switchedOff, input != nil { reason = "switched back on" }
             else if let input, input == monitor.macInput { reason = "back on input \(input)" }
-            else if state.restoreAfterWake { reason = "turning back on after wake" }
             else if Policy.ddcLost(lastReply: state.lastReply, now: now, timeout: config.ddcLossTimeout) {
                 reason = "silent over DDC for \(Int(config.ddcLossTimeout))s"
             } else { reason = nil }
@@ -558,7 +568,6 @@ public final class Watcher {
     func markOn(_ state: inout PortState) {
         state.away = nil
         state.restore = nil
-        state.restoreAfterWake = false
         state.settleUntil = system.now.addingTimeInterval(Policy.settleAfterTurningOn)
         state.settleLogged = false
         noneLeftAt = nil

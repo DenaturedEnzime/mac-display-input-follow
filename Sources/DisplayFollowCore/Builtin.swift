@@ -10,7 +10,7 @@ struct BuiltinState {
     var steadyAt = Date.distantPast
     /// The monitors in use when the display was last set, or left on; nil to set it again.
     var setFor: Set<String>?
-    /// When the displays last slept or the lid was last closed.
+    /// When the displays last woke or the lid was last closed.
     var restedAt = Date.distantPast
     var onSince: Date?
 }
@@ -26,13 +26,14 @@ extension Watcher {
         let now = system.now
         // Not the last one seen: IDs change while the displays sleep.
         if !isOn { state.displayID = Displays.builtinID }
-        guard system.lidClosed() != true, displaysPowered != false else { builtin.restedAt = now; return }
+        guard system.lidClosed() != true else { builtin.restedAt = now; return }
 
         // Not one whose power mode stopped reading, as it may be off, or whose display can't be turned on: better a
         // display too many than none. For the same reason `ddcLossTimeout` 0 doesn't mean never here.
         let timeout = config.ddcLossTimeout > 0 ? config.ddcLossTimeout : Config().ddcLossTimeout
         let monitors = ports.filter {
             $0.value.identity.flatMap(config.monitor) != nil && ($0.value.restore?.attempts ?? 0) == 0
+                && !($0.value.unseenSinceWake && ($0.value.isAway || now.timeIntervalSince(builtin.restedAt) > timeout))
                 && !Policy.ddcLost(lastReply: max($0.value.lastPowerReply ?? now, builtin.restedAt), now: now, timeout: timeout)
         }
         // A single read of off counts here. So does its display still being off because of that, as the power mode of a

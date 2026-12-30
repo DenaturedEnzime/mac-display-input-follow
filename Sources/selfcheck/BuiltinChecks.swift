@@ -316,7 +316,6 @@ func builtinChecks() {
     let states: [(String, (Watcher, FakeSystem) -> Void)] = [
         ("both on the Mac", { _, _ in }),
         ("one away", { _, fake in fake.setInput("dispext0", 15) }),
-        ("both away", { w, fake in bothAway(w, fake) }),
         ("both switched off", { _, fake in ["dispext0", "dispext1"].forEach { fake.switchOff($0) } }),
         ("both unplugged", { _, fake in fake.unplug("dispext0", "dispext1") }),
         ("turned on by hand", { w, fake in fake.builtinActive = true }),
