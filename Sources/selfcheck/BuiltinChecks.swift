@@ -86,14 +86,41 @@ func builtinChecks() {
         run(w, fake, seconds: 60)
         check(fake.builtinActions.isEmpty, "builtin: a dropout changes nothing, away \(away) (\(fake.builtinActions))")
     }
-    do {  // both back on the Mac, but macOS won't turn their displays on
+    // One or both back on the Mac, but macOS won't turn their displays on, or claims that it did
+    for (claims, back) in [(false, ["dispext0"]), (true, ["dispext0"]), (false, ["dispext0", "dispext1"]), (true, ["dispext0", "dispext1"])] {
         let (w, fake) = managedDesk()
         bothAway(w, fake)
-        fake.failEnables = 1000
-        fake.setInput("dispext0", 17)
-        fake.setInput("dispext1", 18)
+        if claims { fake.ignoresEnables = true } else { fake.failEnables = 1000 }
+        func show(_ readable: Bool) { for port in back { fake.setInput(port, !readable ? nil : port == "dispext0" ? 17 : 18) } }
+        show(true)
         run(w, fake, seconds: 60)
-        check(fake.builtinActions == ["on 1"], "builtin: on while the monitors can't be turned on (\(fake.builtinActions))")
+        check(fake.builtinActions == ["on 1"], "builtin: on while \(back) can't be turned on, claims \(claims) (\(fake.builtinActions))")
+        fake.actions = []
+        for second in 0..<600 { show(second % 7 > 0); run(w, fake, seconds: 1) }  // some reads fail
+        show(true)
+        check(fake.actions.count <= 24, "builtin: and the tries for \(back) are spaced out, claims \(claims) (\(fake.actions.count) in 10 minutes)")
+        fake.ignoresEnables = false
+        fake.failEnables = 0
+        run(w, fake, seconds: 90)
+        check(back.allSatisfy(fake.online) && !fake.builtinActive, "builtin: all as usual once \(back) can be turned on, claims \(claims)")
+    }
+    do {  // one slow try that fails isn't enough
+        let (w, fake) = managedDesk()
+        bothAway(w, fake)
+        run(w, fake, seconds: 30)
+        fake.changeTakes = 12
+        fake.failEnables = 1
+        fake.setInput("dispext0", 17)
+        run(w, fake, seconds: 60)
+        check(fake.actions.suffix(2) == ["on 3", "on 3"], "builtin: stays off if the second try works (\(fake.actions))")
+    }
+    do {  // plugged in again without macOS listing their displays, whose IDs aren't known
+        let (w, fake) = managedDesk()
+        fake.unplug("dispext0", "dispext1")
+        run(w, fake, seconds: 60)
+        for port in ["dispext0", "dispext1"] { fake.monitors[port]?.connected = true }
+        run(w, fake, seconds: 300)
+        check(fake.builtinActions == ["on 1"], "builtin: stays on for displays that aren't there (\(fake.builtinActions))")
     }
     do {  // one switched off, then both, then one on
         let (w, fake) = managedDesk()

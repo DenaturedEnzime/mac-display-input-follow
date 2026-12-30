@@ -46,6 +46,8 @@ final class FakeSystem: System {
     /// The next this many enable (or disable) calls fail.
     var failEnables = 0
     var failDisables = 0
+    /// Claims to turn monitors' displays on, without effect.
+    var ignoresEnables = false
     var actions: [String] = []
     var hooks: [String] = []
     var state = RuntimeState()
@@ -114,6 +116,7 @@ final class FakeSystem: System {
             ok = failBuiltin == 0
             if !ok { failBuiltin -= 1 } else if falseSuccess > 0 { falseSuccess -= 1 } else { builtinActive = enabled }
         }
+        else if enabled, ignoresEnables { ok = true }
         else if enabled, failEnables > 0 { failEnables -= 1; ok = false }
         else if !enabled, failDisables > 0 { failDisables -= 1; ok = false }
         else if let key = monitors.first(where: { $0.value.displayID == id })?.key { monitors[key]?.online = enabled; ok = true }
